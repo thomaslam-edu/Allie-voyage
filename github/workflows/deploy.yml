@@ -1,0 +1,55 @@
+name: Publish Allié Voyage
+on:
+  push:
+    branches: [main]
+    paths: [allie-voyage.zip, .github/workflows/deploy.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: allie-voyage-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Unpack and check the site
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import json, re
+          site = Path("_site")
+          site.mkdir()
+          with ZipFile("allie-voyage.zip") as archive:
+              names = archive.namelist()
+              required = {"index.html", "app.js", "sw.js", "manifest.webmanifest", "icon.png", "voice-worker.js", "piper-runtime.js", "voice-lock.js"}
+              if not required.issubset(names) or len(set(names)) != len(names):
+                  raise SystemExit("Use the complete Allié Voyage GitHub Pages ZIP.")
+              if sum(f.file_size for f in archive.infolist()) > 200 * 1024**2:
+                  raise SystemExit("Unexpected package size")
+              for name in names:
+                  if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.(js|html|mp3|png|webmanifest|css|wasm)", name):
+                      raise SystemExit("Unexpected ZIP entry: " + name)
+                  (site / name).write_bytes(archive.read(name))
+          json.loads((site / "manifest.webmanifest").read_text())
+          print("Ready to deploy", len(names), "files")
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
